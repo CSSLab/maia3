@@ -406,60 +406,68 @@ class Maia3UCIEngine:
 
         tokens = line.split()
         if len(tokens) < 2:
+            self._reject_position("missing position type")
             return
 
         i = 1
-        position_kind = tokens[i]
         if tokens[i] == "startpos":
             board = chess.Board()
             i += 1
         elif tokens[i] == "fen":
-            # FEN is 6 fields
-            if len(tokens) < i + 7:
+            # FEN is 6 fields; a 4 field FEN (no counters) is also accepted.
+            window = tokens[i + 1:i + 7]
+            if "moves" in window:
+                window = window[:window.index("moves")]
+            fen_fields = window + ["0", "1"] if len(window) == 4 else window
+            if len(fen_fields) != 6:
+                self._reject_position("FEN needs 4 or 6 fields")
                 return
-            fen = " ".join(tokens[i + 1:i + 7])
             try:
-                board = chess.Board(fen)
+                board = chess.Board(" ".join(fen_fields))
             except ValueError:
+                self._reject_position("invalid FEN")
                 return
-            i += 7
+            i += 1 + len(window)
         else:
+            self._reject_position(f"unknown position type {tokens[i]!r}")
             return
 
         moves = []
         if i < len(tokens) and tokens[i] == "moves":
             moves = tokens[i + 1:]
 
+        # Validate the whole move list on a plain board before touching any
+        # engine state, so a rejected command leaves the previous position
+        # (and search) intact. Tokens are only built when history is used.
+        replay_board = board.copy()
+        use_history = self.cfg.use_uci_history
+        new_history = deque(maxlen=self.cfg.history)
+        if use_history:
+            new_history.append(tokenize_board(replay_board))
+        for mv in moves:
+            try:
+                move = chess.Move.from_uci(mv)
+            except ValueError:
+                self._reject_position(f"unparsable move {mv!r}")
+                return
+            if move not in replay_board.legal_moves:
+                self._reject_position(f"illegal move {mv}")
+                return
+            replay_board.push(move)
+            if use_history:
+                new_history.append(tokenize_board(replay_board))
+
         self.pending_bestmove = None
         self.pending_search = False
-
-        if self.cfg.use_uci_history:
-            new_history = deque(maxlen=self.cfg.history)
-            replay_board = board.copy()
-            new_history.append(tokenize_board(replay_board))
-            for mv in moves:
-                try:
-                    move = chess.Move.from_uci(mv)
-                    if move not in replay_board.legal_moves:
-                        return
-                    replay_board.push(move)
-                except ValueError:
-                    return
-                new_history.append(tokenize_board(replay_board))
-            self.board = replay_board
+        self.board = replay_board
+        if use_history:
             self.history = new_history
         else:
-            # Apply moves to update board, then seed history with the final position only.
-            for mv in moves:
-                try:
-                    move = chess.Move.from_uci(mv)
-                    if move not in board.legal_moves:
-                        return
-                    board.push(move)
-                except ValueError:
-                    return
-            self.board = board
+            # Seed history with the final position only.
             self._reset_history()
+
+    def _reject_position(self, reason):
+        print(f"info string position rejected: {reason}", flush=True)
 
     def cmd_go(self, line):
         self.ensure_model_loaded()
