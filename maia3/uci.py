@@ -134,6 +134,44 @@ def parse_args(argv=None):
     return args
 
 
+class TimeInfoMismatchError(RuntimeError):
+    """The checkpoint's input width contradicts --include-time-info / --no-include-time-info.
+
+    Subclasses RuntimeError, the type load_state_dict raises for a shape mismatch, so
+    existing callers that catch RuntimeError keep working.
+    """
+
+
+def _check_time_info_matches(model, state_dict, cfg):
+    """Raise TimeInfoMismatchError when token_projection only fits the opposite time-info setting.
+
+    The input width is 12 * history + (4 if time info else 1) - 1 + 2 * dim_emb. We compare the
+    checkpoint's width against both settings; any other mismatch is left to load_state_dict.
+    """
+
+    weight = state_dict.get("token_projection.weight")
+    if weight is None:
+        return
+    expected = tuple(model.token_projection.weight.shape)
+    if tuple(weight.shape) == expected:
+        return
+
+    time_dims = 3  # base, inc, clk_left_before (clk_ponder is the label)
+    in_features = expected[1]
+    flipped = in_features - time_dims if cfg.include_time_info else in_features + time_dims
+    if tuple(weight.shape) != (expected[0], flipped):
+        return
+
+    if cfg.include_time_info:
+        raise TimeInfoMismatchError(
+            "--include-time-info does not match this checkpoint: it was trained without time inputs "
+            "(released Maia-3 checkpoints do not support time info). Drop the flag."
+        )
+    raise TimeInfoMismatchError(
+        "This checkpoint was trained with time inputs: pass --include-time-info."
+    )
+
+
 def load_model(cfg):
 
     model = MAIA3Model(cfg).to(cfg.device)
@@ -148,6 +186,7 @@ def load_model(cfg):
     # Older checkpoints used "smolgen" naming; the current model uses "gab".
     renamed = {k.replace("smolgen", "gab"): v for k, v in state_dict.items()}
 
+    _check_time_info_matches(model, renamed, cfg)
     missing, unexpected = model.load_state_dict(renamed, strict=False)
     if missing:
         print(f"warning: missing keys: {missing[:5]}{'...' if len(missing) > 5 else ''}",
@@ -523,7 +562,11 @@ def main(argv=None):
     cfg = parse_args(argv)
     seed_everything(cfg.seed)
     engine = Maia3UCIEngine(cfg)
-    engine.run()
+    try:
+        engine.run()
+    except TimeInfoMismatchError as exc:
+        print(f"error: {exc}", file=sys.stderr, flush=True)
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
