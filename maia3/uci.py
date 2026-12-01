@@ -12,6 +12,7 @@ Advanced users can still pass architectural flags directly for custom checkpoint
 """
 
 import argparse
+import secrets
 import sys
 from collections import deque
 
@@ -65,7 +66,8 @@ def parse_args(argv=None):
                         action="store_true", default=False,
                         help="List built-in Maia3 model aliases and exit")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seed", type=int, default=None,
+                        help="Random seed. Default: a fresh random seed per process (logged to stderr)")
 
     # Inference behavior
     parser.add_argument("--elo", type=int, default=1500, help="Default Elo for both self and opponent (override via UCI 'setoption name SelfElo/OppoElo')")
@@ -519,9 +521,18 @@ class Maia3UCIEngine:
                 self.cmd_stop()
 
 
+def resolve_seed(cfg):
+    """Return cfg.seed, drawing (and logging) a fresh random seed if none was given."""
+    if cfg.seed is None:
+        cfg.seed = secrets.randbits(32)
+        print(f"using random seed {cfg.seed} (pass --seed {cfg.seed} to reproduce)",
+              file=sys.stderr, flush=True)
+    return cfg.seed
+
+
 def main(argv=None):
     cfg = parse_args(argv)
-    seed_everything(cfg.seed)
+    seed_everything(resolve_seed(cfg))
     engine = Maia3UCIEngine(cfg)
     engine.run()
 
