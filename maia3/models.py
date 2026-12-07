@@ -345,6 +345,10 @@ class MAIA3Model(nn.Module):
         elo_emb_low = self.elo_embedding_low(torch.zeros_like(elos, dtype=torch.long))  # (B, dim_emb)
         elo_emb_high = self.elo_embedding_high(torch.zeros_like(elos, dtype=torch.long))  # (B, dim_emb)
 
+        # Match the embedding dtype so the model also runs after model.half().
+        weight_low = weight_low.to(elo_emb_low.dtype)
+        weight_high = weight_high.to(elo_emb_low.dtype)
+
         return weight_low.unsqueeze(1) * elo_emb_low + weight_high.unsqueeze(1) * elo_emb_high
 
 
