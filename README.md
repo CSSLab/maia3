@@ -206,6 +206,10 @@ Launch on CPU:
 maia3-uci --model maia3-5m --device cpu --no-use-amp
 ```
 
+Maia3 keeps model-loading diagnostics quiet by default so chess GUIs that merge
+stderr into the UCI output stream can start cleanly. Pass `--verbose` to print
+those diagnostics to stderr while debugging.
+
 By default, Maia3 only loads tensor state-dict checkpoints. If you need to load
 an old pickled checkpoint from a source you trust, add `--trust-checkpoint`.
 
