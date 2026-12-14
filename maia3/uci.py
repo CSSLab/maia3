@@ -31,6 +31,17 @@ from .models import MAIA3Model
 from .utils import get_all_possible_moves, mirror_move, seed_everything
 
 
+def _log(cfg, message):
+    """Write diagnostics to stderr only when explicitly requested.
+
+    Some Windows chess GUI launchers merge stderr into the UCI stdout pipe.
+    Keeping normal startup output quiet prevents diagnostics from being parsed
+    as UCI commands; ``--verbose`` remains available when debugging.
+    """
+    if getattr(cfg, "verbose", False):
+        print(message, file=sys.stderr, flush=True)
+
+
 def parse_args(argv=None):
 
     parser = argparse.ArgumentParser(
@@ -66,6 +77,8 @@ def parse_args(argv=None):
                         help="List built-in Maia3 model aliases and exit")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--verbose", action="store_true",
+                        help="Print model-loading and checkpoint diagnostics to stderr")
 
     # Inference behavior
     parser.add_argument("--elo", type=int, default=1500, help="Default Elo for both self and opponent (override via UCI 'setoption name SelfElo/OppoElo')")
@@ -150,11 +163,9 @@ def load_model(cfg):
 
     missing, unexpected = model.load_state_dict(renamed, strict=False)
     if missing:
-        print(f"warning: missing keys: {missing[:5]}{'...' if len(missing) > 5 else ''}",
-              file=sys.stderr, flush=True)
+        _log(cfg, f"warning: missing keys: {missing[:5]}{'...' if len(missing) > 5 else ''}")
     if unexpected:
-        print(f"warning: unexpected keys: {unexpected[:5]}{'...' if len(unexpected) > 5 else ''}",
-              file=sys.stderr, flush=True)
+        _log(cfg, f"warning: unexpected keys: {unexpected[:5]}{'...' if len(unexpected) > 5 else ''}")
 
     model.eval()
     return model
@@ -244,7 +255,7 @@ class Maia3UCIEngine:
             spec = getattr(self.cfg, "model_spec", None)
             if spec is None:
                 raise RuntimeError("No model or checkpoint was configured.")
-            print(f"resolving Maia3 checkpoint for {spec.display_name}", file=sys.stderr, flush=True)
+            _log(self.cfg, f"resolving Maia3 checkpoint for {spec.display_name}")
             self.cfg.checkpoint_path = resolve_checkpoint_path(
                 spec,
                 checkpoint_filename=self.cfg.checkpoint_filename,
@@ -255,9 +266,9 @@ class Maia3UCIEngine:
                 token=self.cfg.hf_token,
             )
 
-        print(f"loading Maia3 checkpoint {self.cfg.checkpoint_path}", file=sys.stderr, flush=True)
+        _log(self.cfg, f"loading Maia3 checkpoint {self.cfg.checkpoint_path}")
         self.model = load_model(self.cfg)
-        print("Maia3 ready", file=sys.stderr, flush=True)
+        _log(self.cfg, "Maia3 ready")
 
     def _reset_history(self):
         self.history.clear()
